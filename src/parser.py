@@ -31,9 +31,10 @@ try:
         EXTRACTION_PROMPT,
         REACTION_SYSTEM_PROMPT,
         REACTION_EXTRACTION_PROMPT,
+        REACTIONS_EXTRACTION_PROMPT,
     )
-    from schemas import LabNotebookPageSchema, OrganicReactionSchema
-    from surf_export import reactions_to_surf_file
+    from schemas import LabNotebookPageSchema, OrganicReactionSchema, OrganicReactionBatchSchema
+    from surf_export import reactions_to_surf_file, write_material_table
 except ImportError:
     try:
         from src.prompts import (
@@ -41,9 +42,10 @@ except ImportError:
             EXTRACTION_PROMPT,
             REACTION_SYSTEM_PROMPT,
             REACTION_EXTRACTION_PROMPT,
+            REACTIONS_EXTRACTION_PROMPT,
         )
-        from src.schemas import LabNotebookPageSchema, OrganicReactionSchema
-        from src.surf_export import reactions_to_surf_file
+        from src.schemas import LabNotebookPageSchema, OrganicReactionSchema, OrganicReactionBatchSchema
+        from src.surf_export import reactions_to_surf_file, write_material_table
     except ImportError:
         sys.path.append(str(Path(__file__).parent))
         from prompts import (
@@ -51,9 +53,10 @@ except ImportError:
             EXTRACTION_PROMPT,
             REACTION_SYSTEM_PROMPT,
             REACTION_EXTRACTION_PROMPT,
+            REACTIONS_EXTRACTION_PROMPT,
         )
-        from schemas import LabNotebookPageSchema, OrganicReactionSchema
-        from surf_export import reactions_to_surf_file
+        from schemas import LabNotebookPageSchema, OrganicReactionSchema, OrganicReactionBatchSchema
+        from surf_export import reactions_to_surf_file, write_material_table
 
 
 MEDIA_TYPE_MAP = {
@@ -155,6 +158,18 @@ def post_process_reaction(raw: dict) -> dict:
             })
             comp["smiles"] = None
     return result
+
+
+def post_process_reactions(raw: dict) -> dict:
+    """Validate a multi-reaction page (OrganicReactionBatchSchema) and apply per-reaction checks."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("reactions"), list) or not raw["reactions"]:
+        raise ValueError("Multi-reaction extraction returned no reactions.")
+    validated = OrganicReactionBatchSchema(**raw)
+    return {
+        "reactions": [
+            post_process_reaction(r.model_dump()) for r in validated.reactions
+        ]
+    }
 
 
 # ── Retry Logic ────────────────────────────────────────────────────────────────
@@ -496,8 +511,9 @@ def extract_from_image(
         model:      Optional model id override (e.g. kimi-k3.1-pro, gpt-4o).
         base_url:   Optional OpenAI-compatible base URL override (OpenAI provider only).
         codebuddy_environment: Optional CodeBuddy environment ("internal" for China, etc.).
-        mode:       "electrochemistry" (LabNotebookPageSchema) or "reaction"
-                    (OrganicReactionSchema, suitable for organic synthesis & SURF export).
+        mode:       "electrochemistry" (LabNotebookPageSchema), "reaction"
+                    (single OrganicReactionSchema), or "reactions" (batch of all
+                    independent reactions on the page for multi-row SURF export).
 
     Returns:
         Validated structured dict matching the selected schema.
@@ -510,13 +526,17 @@ def extract_from_image(
             f"Unknown provider '{provider}'. Choose from codebuddy, openai, gemini."
         )
     mode = mode.lower()
-    if mode not in ("electrochemistry", "reaction"):
-        raise ValueError(f"Unknown mode '{mode}'. Choose from electrochemistry, reaction.")
+    if mode not in ("electrochemistry", "reaction", "reactions"):
+        raise ValueError(
+            f"Unknown mode '{mode}'. Choose from electrochemistry, reaction, reactions."
+        )
 
     load_dotenv()
     print(f"[1/4] Loading image: {image_path}")
 
-    if mode == "reaction":
+    if mode == "reactions":
+        sys_prompt, ext_prompt = REACTION_SYSTEM_PROMPT, REACTIONS_EXTRACTION_PROMPT
+    elif mode == "reaction":
         sys_prompt, ext_prompt = REACTION_SYSTEM_PROMPT, REACTION_EXTRACTION_PROMPT
     else:
         sys_prompt, ext_prompt = SYSTEM_PROMPT, EXTRACTION_PROMPT
@@ -574,7 +594,12 @@ def extract_from_image(
             raise ValueError("Could not extract valid JSON from model response.") from e
 
     print("[4/4] Post-processing and validating...")
-    result = post_process_reaction(parsed) if mode == "reaction" else post_process(parsed)
+    if mode == "reactions":
+        result = post_process_reactions(parsed)
+    elif mode == "reaction":
+        result = post_process_reaction(parsed)
+    else:
+        result = post_process(parsed)
     result["_extraction_metadata"] = {
         **metadata,
         "image_path": str(image_path),
@@ -590,19 +615,21 @@ def extract_to_surf(
     provider: str = "codebuddy",
     model: str | None = None,
     api_key: str | None = None,
+    mode: str = "reaction",
 ) -> tuple[dict, str]:
     """
-    Extract an organic synthesis reaction notebook page and export it in official
-    SURF (Simple User-Friendly Reaction Format, TAB-delimited TXT) format.
+    Extract organic synthesis page(s) and export in official SURF format.
+    Use mode="reaction" for one reaction per page (default), or mode="reactions"
+    to extract all distinct reaction trials on the page into multiple SURF rows.
 
-    Returns (validated reaction dict, SURF file path).
+    Returns (validated reaction dict or {'reactions': [...]}, SURF file path).
     """
     result = extract_from_image(
         image_path,
         provider=provider,
         api_key=api_key,
         model=model,
-        mode="reaction",
+        mode=mode,
     )
     out = output_path or f"output/{Path(image_path).stem}.surf.txt"
     surf_path = reactions_to_surf_file(result, out, source_id=str(image_path))
@@ -637,19 +664,19 @@ def main():
     cli.add_argument("--base-url", default=None, help="OpenAI-compatible base URL override")
     cli.add_argument(
         "--mode",
-        choices=["electrochemistry", "reaction"],
+        choices=["electrochemistry", "reaction", "reactions"],
         default=None,
-        help="Extraction schema mode (default: reaction when --format surf, else electrochemistry)",
+        help="Extraction schema mode (default: reaction for surf/materials, else electrochemistry)",
     )
     cli.add_argument(
         "--format",
-        choices=["json", "surf"],
+        choices=["json", "surf", "materials"],
         default="json",
-        help="Output format: json or SURF (Simple User-Friendly Reaction Format, TSV)",
+        help="Output format: json, SURF (one row per reaction, TSV), or materials (one row per material, TSV)",
     )
     args = cli.parse_args()
 
-    mode = args.mode or ("reaction" if args.format == "surf" else "electrochemistry")
+    mode = args.mode or ("reaction" if args.format in ("surf", "materials") else "electrochemistry")
     result = extract_from_image(
         args.image_path,
         provider=args.provider,
@@ -658,17 +685,21 @@ def main():
         mode=mode,
     )
 
+    out_path = args.output_json_path
     if args.format == "surf":
-        out_path = args.output_json_path or f"output/{Path(args.image_path).stem}.surf.txt"
+        out_path = out_path or f"output/{Path(args.image_path).stem}.surf.txt"
         reactions_to_surf_file(result, out_path, source_id=args.image_path)
+    elif args.format == "materials":
+        out_path = out_path or f"output/{Path(args.image_path).stem}.materials.txt"
+        write_material_table(result, out_path)
     else:
-        out_path = args.output_json_path or "output/parsed_notebook.json"
+        out_path = out_path or "output/parsed_notebook.json"
         output_path = Path(out_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
 
-    print(f"\n✓ Saved structured output → {output_path}")
+    print(f"\n✓ Saved structured output → {out_path}")
     print(f"  Tokens used: {result['_extraction_metadata']['input_tokens']} in / "
           f"{result['_extraction_metadata']['output_tokens']} out")
 

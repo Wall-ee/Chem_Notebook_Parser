@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from parser import extract_from_image, login_codebuddy
-from surf_export import reactions_to_surf_file
+from surf_export import reactions_to_surf_file, write_material_table
 
 
 # ── Display ────────────────────────────────────────────────────────────────────
@@ -125,12 +125,21 @@ def print_summary(data: dict) -> None:
 
 
 def print_reaction_summary(data: dict, surf_path: str | None = None) -> None:
-    """Print a human-readable summary of an organic reaction extraction."""
+    """Print a human-readable summary of an organic reaction extraction (or batch)."""
+    if isinstance(data, dict) and "reactions" in data and isinstance(data["reactions"], list):
+        print(f"\nExtracted {len(data['reactions'])} independent reaction(s) from the page.")
+        for i, rxn in enumerate(data["reactions"], start=1):
+            print(f"\n>>> Reaction {i} ({rxn.get('reaction_label') or 'unlabeled'})")
+            print_reaction_summary(rxn, surf_path=None)
+        if surf_path:
+            print(f"SURF multi-row file exported → {surf_path}")
+        return
+
     sep = "─" * 60
     print(f"\n{'═' * 60}")
     print("  ORGANIC REACTION — EXTRACTION SUMMARY")
     print(f"{'═' * 60}\n")
-    print(f"  Date: {data.get('date')}  |  Page: {data.get('notebook_page')}  |  Type: {data.get('reaction_type')}")
+    print(f"  Label: {data.get('reaction_label')}  |  Date: {data.get('date')}  |  Page: {data.get('notebook_page')}  |  Type: {data.get('reaction_type')}")
     print(f"  Temp: {data.get('temperature_c')} °C  |  Time: {data.get('time_h')} h  |  Atm: {data.get('atmosphere')}")
     print(f"  Yield: {data.get('product_yield_pct')}% ({data.get('product_yield_type')}), "
           f"isolated mass: {data.get('product_isolated_mass_g')} g  {data.get('product_appearance') or ''}\n")
@@ -156,6 +165,26 @@ def print_reaction_summary(data: dict, surf_path: str | None = None) -> None:
     if surf_path:
         print(f"  SURF exported → {surf_path}")
     print(f"{'═' * 60}\n")
+
+
+def print_material_table_summary(path: str) -> None:
+    import csv
+
+    with open(path, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    sep = "─" * 78
+    print(f"\n{sep}")
+    print(f"  MATERIAL TABLE (one row per material) — {len(rows)} row(s)")
+    print(sep)
+    print(f"  {'label':>6} | {'role':10} | {'M':>7} | {'m(g)':>7} | {'n(mmol)':>8} | {'eq':>6} | {'V(mL)':>6}")
+    print(sep)
+    for r in rows:
+        print(
+            f"  {str(r['label'])[:6]:>6} | {r['role']:10} | {str(r['mw']):>7} | "
+            f"{str(r['mass_g']):>7} | {str(r['mmol']):>8} | {str(r['eq']):>6} | {str(r['volume_ml']):>6}"
+        )
+        print(f"         name: {r['name']}  | SMILES: {r['smiles'] or '—'}")
+    print(f"{sep}\n")
 
 
 # ── Entry Point ────────────────────────────────────────────────────────────────
@@ -190,15 +219,21 @@ def main():
     )
     parser.add_argument(
         "--format",
-        choices=["json", "surf"],
+        choices=["json", "surf", "materials"],
         default="json",
-        help="Export format: json (default) or SURF (Simple User-Friendly Reaction Format, TAB-delimited TXT)",
+        help=(
+            "Export format: json (default); surf (SURF reaction format, one row per reaction, TSV); "
+            "materials (long table, one row per material with M/m/n/eq, TSV)"
+        ),
     )
     parser.add_argument(
         "--mode",
-        choices=["electrochemistry", "reaction"],
+        choices=["electrochemistry", "reaction", "reactions"],
         default=None,
-        help="Extraction schema mode (default: reaction for SURF export, electrochemistry otherwise)",
+        help=(
+            "Extraction schema mode (default: reaction for surf/materials, electrochemistry otherwise). "
+            "'reactions' (plural) extracts all independent reaction trials on the page for multi-row SURF."
+        ),
     )
     parser.add_argument(
         "--login",
@@ -210,7 +245,7 @@ def main():
     if args.login:
         login_codebuddy()
 
-    mode = args.mode or ("reaction" if args.format == "surf" else "electrochemistry")
+    mode = args.mode or ("reaction" if args.format in ("surf", "materials") else "electrochemistry")
     data = extract_from_image(
         args.image,
         provider=args.provider,
@@ -223,19 +258,30 @@ def main():
     if args.format == "surf":
         surf_path = args.output or f"output/{Path(args.image).stem}.surf.txt"
         reactions_to_surf_file(data, surf_path, source_id=args.image)
-        # Also save the structured extraction JSON alongside for reference
         json_path = Path(surf_path).with_suffix("").with_suffix(".json")
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        print(f"✓ SURF file saved → {surf_path}  (structured JSON → {json_path})\n")
+        with open(surf_path, encoding="utf-8") as f:
+            n_rows = max(0, sum(1 for _ in f) - 1)
+        print(
+            f"✓ SURF file saved → {surf_path} ({n_rows} reaction row(s), TAB-delimited)\n"
+            f"  Note: SURF stores one reaction per row; its materials are spread across "
+            f"startingmat_*/reagent_*/solvent_*/product_* columns.\n"
+            f"  Structured JSON → {json_path}\n"
+        )
         print_reaction_summary(data, surf_path)
+    elif args.format == "materials":
+        out = args.output or f"output/{Path(args.image).stem}.materials.txt"
+        write_material_table(data, out)
+        print(f"✓ Material detail TSV saved (one row per material) → {out}")
+        print_material_table_summary(out)
     else:
         out = args.output or "output/parsed_notebook.json"
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         print(f"✓ Full JSON saved → {out}\n")
-        if mode == "reaction":
+        if mode in ("reaction", "reactions"):
             print_reaction_summary(data)
         else:
             print_summary(data)

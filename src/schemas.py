@@ -144,3 +144,6 @@ class OrganicReactionSchema(BaseModel):
     notes: Optional[str] = None
     raw_text_full: str
     ambiguous_readings: List[AmbiguousReading] = []
+
+class OrganicReactionBatchSchema(BaseModel):
+    reactions: List[OrganicReactionSchema]

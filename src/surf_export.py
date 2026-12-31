@@ -293,5 +293,64 @@ def reactions_to_surf_file(
         items = data["reactions"]
     else:
         items = [data]
-    rows = [reaction_to_surf_row(item, source_id=source_id) for item in items]
+    rows = [
+        reaction_to_surf_row(item, source_id=source_id, default_rxn_id=f"rxn_{i + 1}")
+        for i, item in enumerate(items)
+    ]
     return write_surf(rows, output_path)
+
+
+MATERIAL_TABLE_COLS = [
+    "rxn_id",
+    "reaction_label",
+    "label",
+    "role",
+    "name",
+    "cas",
+    "smiles",
+    "mw",
+    "mass_g",
+    "mmol",
+    "eq",
+    "volume_ml",
+]
+
+
+def write_material_table(data: dict[str, Any], output_path: str, delimiter: str = "\t") -> str:
+    """
+    Write a long-format (one row per material/component) TSV table mirroring the notebook's
+    Material columns (label, role, name, CAS, SMILES, M, m, n, eq, volume).
+    Accepts a single OrganicReactionSchema dict or a {'reactions': [...]} batch dict.
+    """
+    if isinstance(data, dict) and "reactions" in data and isinstance(data["reactions"], list):
+        items = data["reactions"]
+    else:
+        items = [data]
+
+    rows: list[dict[str, Any]] = []
+    for idx, item in enumerate(items, start=1):
+        notebook_page = item.get("notebook_page")
+        reaction_label = item.get("reaction_label")
+        rxn_id = str(
+            reaction_label
+            or (f"nb{notebook_page}_rxn{idx}" if notebook_page else f"rxn_{idx}")
+        ).strip().replace(" ", "_")
+        for comp in item.get("components", []) or []:
+            row = {"rxn_id": rxn_id, "reaction_label": reaction_label}
+            for col in MATERIAL_TABLE_COLS[2:]:
+                row[col] = comp.get(col)
+            rows.append({k: _clean_cell(v) for k, v in row.items()})
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(
+            f,
+            fieldnames=MATERIAL_TABLE_COLS,
+            delimiter=delimiter,
+            lineterminator="\n",
+            quoting=csv.QUOTE_MINIMAL,
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+    return str(out)

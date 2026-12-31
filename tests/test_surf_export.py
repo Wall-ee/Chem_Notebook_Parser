@@ -124,3 +124,40 @@ def test_post_process_reaction_drops_invalid_smiles():
     out = post_process_reaction(data)
     assert out["components"][0]["smiles"] is None
     assert any("SMILES" in a["location"] for a in out["ambiguous_readings"])
+
+
+def test_multi_reactions_dict_exports_multiple_surf_rows(tmp_path):
+    import copy
+    r2 = copy.deepcopy(REACTION_SAMPLE)
+    r2["reaction_label"] = "rxn-002"
+    r2["temperature_c"] = 50.0
+    r2["product_yield_pct"] = 88.0
+    out = tmp_path / "multi_surf.txt"
+    reactions_to_surf_file({"reactions": [REACTION_SAMPLE, r2]}, str(out))
+
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3  # 1 header + 2 reaction rows
+    rows = list(csv.DictReader(lines, delimiter="\t"))
+    assert [r["rxn_id"] for r in rows] == ["rxn-001", "rxn-002"]
+    assert [float(r["temperature_deg_c"]) for r in rows] == [25.0, 50.0]
+
+
+def test_write_material_table_has_one_row_per_material(tmp_path):
+    from surf_export import write_material_table
+
+    out = tmp_path / "materials.txt"
+    write_material_table(REACTION_SAMPLE, str(out))
+    rows = list(csv.DictReader(out.open(encoding="utf-8"), delimiter="\t"))
+    assert len(rows) == 5  # 5 components in Material table -> 5 rows
+    assert [r["label"] for r in rows] == ["1", "A", "DIPEA", "THF", "2"]
+    assert float(rows[2]["mw"]) == pytest.approx(129.2)
+    assert float(rows[2]["eq"]) == pytest.approx(2.5)
+
+
+def test_post_process_reactions_validates_batch():
+    from parser import post_process_reactions
+
+    res = post_process_reactions({"reactions": [REACTION_SAMPLE, REACTION_SAMPLE]})
+    assert len(res["reactions"]) == 2
+    with pytest.raises(Exception):
+        post_process_reactions({"reactions": []})

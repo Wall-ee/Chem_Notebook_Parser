@@ -201,6 +201,17 @@ python demo.py --image data/test_image.png --format surf --model kimi-k3.1-pro
 #   output/test_image.surf.txt  (SURF file)
 #   output/test_image.json      (full validated OrganicReactionSchema dict + metadata)
 
+# If a page genuinely has MULTIPLE independent reactions/trials (separate schemes or
+# separate Material/condition tables), use --mode reactions to export MULTIPLE SURF rows.
+# Note: rows inside ONE Material table are materials of ONE reaction, not separate SURF rows.
+python demo.py --image multi_rxn_page.png --format surf --mode reactions --model kimi-k3-2
+
+# If you instead want one row per material (mirroring the Material table with M/m/n/eq columns):
+python demo.py --image data/test_image.png --format materials
+# Writes output/test_image.materials.txt (TAB-delimited; columns:
+# rxn_id, reaction_label, label, role, name, cas, smiles, mw, mass_g, mmol, eq, volume_ml)
+# Also available as a library: write_material_table(data, "out.tsv") from src.surf_export.
+
 # Electrochemistry page to JSON (default):
 python demo.py
 

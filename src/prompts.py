@@ -150,3 +150,21 @@ Return this JSON structure:
     {"location": "<where>", "raw_text": "<raw handwritten text>", "interpretation": "<best interpretation and why>"}
   ]
 }"""
+
+
+REACTIONS_EXTRACTION_PROMPT = (
+    "Extract ALL distinct experimental reaction trials on this notebook page into an object "
+    '{"reactions": [<reaction1>, <reaction2>, ...]}.\n\n'
+    "CRITICAL GROUPING RULE:\n"
+    "- One reaction = one reaction scheme / one Material (投料) table with its own procedure. "
+    "Different rows in ONE Material table (starting materials, base/reagent such as DIPEA, solvents such as THF, "
+    "and product) are DIFFERENT COMPONENTS OF THE SAME REACTION — put them together in the `components` list "
+    "of ONE object, NOT separate items in `reactions`.\n"
+    "- Only create multiple items in `reactions` when the page genuinely contains multiple independent reaction "
+    "schemes, multiple separate Material/condition tables, or explicitly repeated trials with distinct condition sets. "
+    "Each distinct trial's reaction conditions (temperature_c, time_h), component amounts and product yield belong "
+    "to its own object.\n"
+    "- Give each item a distinct `reaction_label` (e.g. page number plus trial index or condition label).\n\n"
+    "Each item in `reactions` MUST follow this exact JSON structure:\n"
+    + REACTION_EXTRACTION_PROMPT.split("Return this JSON structure:\n", 1)[1]
+)
