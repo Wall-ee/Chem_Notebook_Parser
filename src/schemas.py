@@ -94,3 +94,53 @@ class LabNotebookPageSchema(BaseModel):
     observations_and_results: List[str]
     raw_text_full: str
     ambiguous_readings: List[AmbiguousReading]
+
+
+# ── Organic synthesis reaction schema (SURF-ready) ─────────────────────────────
+
+SURF_COMPONENT_ROLES = (
+    "startingmat",
+    "reagent",
+    "additive",
+    "catalyst",
+    "ligand",
+    "solvent",
+    "product",
+)
+
+
+class ReactionComponent(BaseModel):
+    label: Optional[str] = None
+    name: str
+    role: str
+    cas: Optional[str] = None
+    smiles: Optional[str] = None
+    mw: Optional[float] = None
+    mass_g: Optional[float] = None
+    mmol: Optional[float] = None
+    eq: Optional[float] = None
+    volume_ml: Optional[float] = None
+
+
+class OrganicReactionSchema(BaseModel):
+    reaction_label: Optional[str] = None
+    date: Optional[str] = None
+    operator: Optional[str] = None
+    notebook_page: Optional[str] = None
+    reaction_type: Optional[str] = None
+    temperature_c: Optional[float] = None
+    time_h: Optional[float] = None
+    atmosphere: Optional[str] = None
+    stirring_shaking: Optional[str] = None
+    components: List[ReactionComponent]
+    product_yield_pct: Optional[float] = None
+    product_yield_type: Optional[str] = None
+    product_isolated_mass_g: Optional[float] = None
+    product_appearance: Optional[str] = None
+    ms_data: Optional[str] = None
+    nmr_data: Optional[str] = None
+    procedure: str
+    workup: Optional[str] = None
+    notes: Optional[str] = None
+    raw_text_full: str
+    ambiguous_readings: List[AmbiguousReading] = []

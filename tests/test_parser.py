@@ -1,5 +1,5 @@
 """
-Unit tests for post-processing logic and Pydantic schema validation.
+Unit tests for post-processing logic, Pydantic schema validation, and VLM routing.
 These tests run without any API calls.
 
 Run with:
@@ -8,13 +8,16 @@ Run with:
 
 import json
 import sys
+import types
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from parser import post_process
+from parser import post_process, retry_with_backoff
+import parser as parser_module
 from schemas import LabNotebookPageSchema
 
 
@@ -122,3 +125,73 @@ def test_wrong_type_raises():
     data["page_metadata"] = {**MINIMAL_VALID["page_metadata"], "page_number": "fifty-seven"}
     with pytest.raises(Exception):
         LabNotebookPageSchema(**data)
+
+
+# ── Provider routing & CodeBuddy SDK tests ─────────────────────────────────────
+
+def test_default_provider_is_codebuddy_and_workbuddy_alias():
+    fake_meta = {"model": "fast-model", "provider": "codebuddy", "input_tokens": 10, "output_tokens": 20}
+    with patch.object(parser_module, "extract_with_codebuddy", return_value=(json.dumps(MINIMAL_VALID), fake_meta)) as m_cb, \
+         patch.object(parser_module, "extract_with_openai") as m_openai, \
+         patch.object(parser_module, "extract_with_gemini") as m_gemini:
+        res_default = parser_module.extract_from_image("dummy.jpg")
+        res_alias = parser_module.extract_from_image("dummy.jpg", provider="workbuddy", model="kimi-k3.2-flash")
+
+    assert res_default["goal"] == MINIMAL_VALID["goal"]
+    assert res_default["_extraction_metadata"]["provider"] == "codebuddy"
+    assert res_alias["_extraction_metadata"]["model"] == "fast-model"
+    m_openai.assert_not_called()
+    m_gemini.assert_not_called()
+    assert m_cb.call_args_list[1].kwargs["model"] == "kimi-k3.2-flash"
+
+
+def test_codebuddy_cli_subprocess_sends_image_and_parses_result():
+    stdout_lines = [
+        json.dumps({"type": "assistant", "message": {"model": "hy4.1-flash-free", "content": [{"type": "text", "text": "ok"}]}}),
+        json.dumps({
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": json.dumps(MINIMAL_VALID),
+            "duration_ms": 5000,
+            "usage": {"input_tokens": 1000, "output_tokens": 500},
+            "_meta": {"codebuddy.ai/sessionCost": {"total": {"credits": 0.2}}},
+        }),
+    ]
+    fake_proc = types.SimpleNamespace(returncode=0, pid=99999)
+
+    with patch.object(parser_module, "find_codebuddy_cli", return_value="/fake/codebuddy-headless"), \
+         patch.object(parser_module.subprocess, "Popen") as m_popen, \
+         patch.dict("os.environ", {"CODEBUDDY_SESSION_ID": "parent-session", "CODEBUDDY_API_KEY": "ck-test"}, clear=False):
+        m_popen.return_value.communicate.return_value = ("\n".join(stdout_lines), "")
+        m_popen.return_value.returncode = 0
+        raw_text, meta = parser_module.extract_with_codebuddy("data/Example_Lab_Notebook_Page.jpg", model="fast-model")
+
+    cmd, kwargs = m_popen.call_args.args[0], m_popen.call_args.kwargs
+    assert "--model" in cmd and "fast-model" in cmd
+    assert "--disallowedTools" in cmd and "--permission-mode" in cmd
+    assert kwargs["env"]["CODEBUDDY_API_KEY"] == "ck-test"
+    assert kwargs["env"]["CODEBUDDY_INTERNET_ENVIRONMENT"] == "internal"
+    assert "CODEBUDDY_SESSION_ID" not in kwargs["env"]
+
+    sent = json.loads(m_popen.return_value.communicate.call_args.kwargs["input"])
+    blocks = sent["message"]["content"]
+    assert blocks[1]["type"] == "image" and blocks[1]["source"]["media_type"] == "image/jpeg"
+    assert json.loads(raw_text)["goal"] == MINIMAL_VALID["goal"]
+    assert meta["credits"] == 0.2 and meta["model"] == "hy4.1-flash-free"
+
+
+def test_retry_does_not_retry_4xx():
+    calls = {"n": 0}
+
+    class FakeClientError(Exception):
+        status_code = 401
+
+    @retry_with_backoff
+    def failing():
+        calls["n"] += 1
+        raise FakeClientError("invalid key")
+
+    with pytest.raises(RuntimeError):
+        failing()
+    assert calls["n"] == 1
