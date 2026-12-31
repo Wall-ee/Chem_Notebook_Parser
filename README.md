@@ -91,6 +91,7 @@ labnotebook-parser/
 │   └── test_surf_export.py # SURF mapping, TSV formatting, column order & RDKit filter tests
 ├── output/                # Generated JSON and SURF files (git-ignored)
 ├── demo.py                # CLI entry point
+├── batch_pdf_surf.py      # Concurrent PDF batch extractor with per-page cache -> combined SURF
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -218,6 +219,9 @@ python demo.py
 # Custom image / output path:
 python demo.py --image path/to/page.png --format surf --output path/to/reaction.txt
 python demo.py --image path/to/page.png --output path/to/result.json
+
+# Batch: whole scanned PDF -> combined SURF written next to the PDF (resumes via per-page cache)
+python batch_pdf_surf.py "/path/to/notebook.pdf" --model kimi-k3-2 --workers 4
 
 # Switch provider explicitly:
 python demo.py --image data/test_image.png --format surf --provider openai --model gpt-4o

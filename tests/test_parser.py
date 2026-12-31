@@ -195,3 +195,15 @@ def test_retry_does_not_retry_4xx():
     with pytest.raises(RuntimeError):
         failing()
     assert calls["n"] == 1
+
+def test_openai_and_gemini_branches_forward_prompts_without_extra_kwargs():
+    fake_meta = {"model": "m", "provider": "x", "input_tokens": 1, "output_tokens": 1}
+    with patch.object(parser_module, "extract_with_openai", return_value=(json.dumps(MINIMAL_VALID), fake_meta)) as m_o, \
+         patch.dict("os.environ", {"OPENAI_API_KEY": "sk-test"}, clear=False):
+        parser_module.extract_from_image("dummy.jpg", provider="openai", model="gpt-4o")
+        assert m_o.called
+
+    with patch.object(parser_module, "extract_with_gemini", return_value=(json.dumps(MINIMAL_VALID), fake_meta)) as m_g, \
+         patch.dict("os.environ", {"GEMINI_API_KEY": "gem-test"}, clear=False):
+        parser_module.extract_from_image("dummy.jpg", provider="gemini")
+        assert m_g.called

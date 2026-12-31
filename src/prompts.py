@@ -152,19 +152,39 @@ Return this JSON structure:
 }"""
 
 
+# Additional rules tuned for real KRAS synthesis notebook pages (serial IDs, mg/μL tables, sparse/failed trials)
+REACTION_KRAS_RULES_APPENDIX = """
+
+ADDITIONAL NOTEBOOK RULES (apply on every page):
+9. Units conversion is mandatory:
+   - `mass_g` is ALWAYS in GRAMS. If the table writes mg (e.g. "500 mg" or "774.27mg"), divide by 1000 (500 mg -> 0.5). If parenthesized corrected mass like "(724.7mg)" is present, use the corrected/final isolated value and note the original in ambiguous_readings if unclear.
+   - `volume_ml` is ALWAYS in mL. Convert μL to mL by dividing by 1000 (e.g. "302.8μL" -> 0.3028, "400.95μL" -> 0.40095). For solvents given in multiple portions in the procedure (e.g. DCM 10 mL + 5 mL), sum them into total `volume_ml` (e.g. 15.0) when appropriate or report the main solvent volume used and explain portions in notes.
+   - Handle both table header styles: "Material: M / m / n / eq" and Chinese tables like "投料 / 投样量 / 当量eq / MV / ρ(g/mL) / n(mmol)". Map M or MV -> `mw`, 投样量(mass) or m -> `mass_g`, n(mmol) -> `mmol`, 当量 -> `eq`. If density ρ and volume are given, cross-check mmol = ρ * volume_mL / MW * 1000.
+10. `notebook_page`: put the top-right printed serial number (e.g. "4886751") as a string in `notebook_page`. Do not put only the date there.
+11. `reaction_label`: capture codes after "Synthesis of ..." (e.g. "Z001-2") or labels written near the product (e.g. "Z001-3") in `reaction_label` if legible.
+12. Sparse / generic scheme pages (e.g. a page showing only a reaction scheme with generic "PG" protecting group or "R" groups and NO procedure or amounts): still include the reaction. Set `procedure` to "" (empty string) if none is written, and leave missing amounts/yield as null. For generic variable groups like PG, R, Ar where no specific structure is drawn, set `smiles` to null (never invent a specific protecting group SMILES for generic PG); put the abbreviation in `name` (e.g. "PG (protecting group)"). For compound 1/product drawn with explicit rings/substituents, provide best-effort SMILES (or null if unclear) and flag uncertainty.
+13. Failed / negative / low-yield trials MUST be preserved (never skip a reaction page):
+    - If yield is explicitly low (e.g. 23.67%), set `product_yield_pct` to that number.
+    - If yield is not written or says 失败 / 未计算 / 无法计算 / 放弃, set `product_yield_pct` to null and `product_yield_type` to null, and describe the failure/outcome in `notes` and `procedure`.
+    - If an outcome row in the table gives product mass (`投样量` or isolated mass in g) and the product MW, compute implied mmol only when helpful; never fabricate a yield percentage not written on the page.
+"""
+
+
+REACTION_SYSTEM_PROMPT += REACTION_KRAS_RULES_APPENDIX
+REACTION_EXTRACTION_PROMPT += REACTION_KRAS_RULES_APPENDIX
 REACTIONS_EXTRACTION_PROMPT = (
-    "Extract ALL distinct experimental reaction trials on this notebook page into an object "
-    '{"reactions": [<reaction1>, <reaction2>, ...]}.\n\n'
+    "Extract ALL distinct experimental reaction trials on this notebook page into a wrapper JSON object: "
+    '{"reactions": [<reaction1>, <reaction2>, ...]}\n\n'
     "CRITICAL GROUPING RULE:\n"
     "- One reaction = one reaction scheme / one Material (投料) table with its own procedure. "
-    "Different rows in ONE Material table (starting materials, base/reagent such as DIPEA, solvents such as THF, "
+    "Different rows in ONE Material table (starting materials, base/reagent such as TEA/DIPEA, solvents such as THF/DCM, "
     "and product) are DIFFERENT COMPONENTS OF THE SAME REACTION — put them together in the `components` list "
-    "of ONE object, NOT separate items in `reactions`.\n"
+    "of ONE object inside `reactions`, NOT separate items in `reactions`.\n"
     "- Only create multiple items in `reactions` when the page genuinely contains multiple independent reaction "
     "schemes, multiple separate Material/condition tables, or explicitly repeated trials with distinct condition sets. "
     "Each distinct trial's reaction conditions (temperature_c, time_h), component amounts and product yield belong "
     "to its own object.\n"
-    "- Give each item a distinct `reaction_label` (e.g. page number plus trial index or condition label).\n\n"
-    "Each item in `reactions` MUST follow this exact JSON structure:\n"
-    + REACTION_EXTRACTION_PROMPT.split("Return this JSON structure:\n", 1)[1]
+    "- Give each item a distinct `reaction_label`.\n\n"
+    "For the rules and per-reaction JSON structure of EACH item inside `reactions`, apply everything below verbatim:\n\n"
+    + REACTION_EXTRACTION_PROMPT
 )

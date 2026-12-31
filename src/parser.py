@@ -499,6 +499,7 @@ def extract_from_image(
     base_url: str | None = None,
     codebuddy_environment: str | None = None,
     mode: str = "electrochemistry",
+    timeout: float = 300.0,
 ) -> dict:
     """
     Main extraction entry point.
@@ -511,6 +512,7 @@ def extract_from_image(
         model:      Optional model id override (e.g. kimi-k3.1-pro, gpt-4o).
         base_url:   Optional OpenAI-compatible base URL override (OpenAI provider only).
         codebuddy_environment: Optional CodeBuddy environment ("internal" for China, etc.).
+        timeout:    Per-call timeout in seconds for the CodeBuddy CLI (default: 300).
         mode:       "electrochemistry" (LabNotebookPageSchema), "reaction"
                     (single OrganicReactionSchema), or "reactions" (batch of all
                     independent reactions on the page for multi-row SURF export).
@@ -549,6 +551,7 @@ def extract_from_image(
             internet_environment=codebuddy_environment,
             system_prompt=sys_prompt,
             extraction_prompt=ext_prompt,
+            timeout=timeout,
         )
     elif provider == "openai":
         resolved_base_url = base_url or os.environ.get("OPENAI_BASE_URL")

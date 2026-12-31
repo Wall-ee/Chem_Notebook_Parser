@@ -267,8 +267,12 @@ def reaction_to_surf_row(
                 details.append(f"n={comp['mmol']}mmol")
             if comp.get("eq") is not None:
                 details.append(f"eq={comp['eq']}")
+            if comp.get("volume_ml") is not None:
+                details.append(f"V={comp['volume_ml']}mL")
             if details:
                 table_details.append(f"{comp.get('name')}({', '.join(details)})")
+    if data.get("reaction_label"):
+        comment_lines.append(f"Reaction label: {data['reaction_label']}")
     if table_details:
         comment_lines.append("Material table: " + "; ".join(table_details))
     if data.get("product_appearance"):
